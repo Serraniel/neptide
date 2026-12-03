@@ -51,7 +51,7 @@ jobs:
           # Source SBOMs (Go modules) in both common formats.
           go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@latest app -json -licenses \
             -output "dist/neptide_${TAG#v}.cdx.json" -main cmd/neptide
-      - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
           format: spdx-json
@@ -62,7 +62,7 @@ jobs:
         run: |
           mv dist/neptide_source.spdx.json "dist/neptide_${TAG#v}.spdx.json"
           (cd dist && sha256sum neptide_* > SHA256SUMS)
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
       - run: gh release upload "$TAG" dist/* --clobber
         env:
@@ -121,14 +121,14 @@ jobs:
           sbom: true
       # BuildKit already attached an SPDX SBOM and SLSA provenance to the image.
       # A CycloneDX SBOM is added as a signed attestation and a release asset.
-      - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
           format: cyclonedx-json
           output-file: image.cdx.json
           upload-artifact: false
           upload-release-assets: false
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign image and attest SBOM
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
