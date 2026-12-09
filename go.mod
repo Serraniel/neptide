@@ -3,7 +3,7 @@ module github.com/Serraniel/neptide
 go 1.27.4
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/nicholas-fedor/shoutrrr v0.25.1
 	github.com/sigstore/sigstore-go v1.4.1
 	go.yaml.in/yaml/v3 v3.0.6
