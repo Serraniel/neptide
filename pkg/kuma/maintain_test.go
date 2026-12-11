@@ -90,6 +90,7 @@ func TestRefsFromLabels(t *testing.T) {
 		"kuma.web.http.url":      "https://x",
 		"kuma.db.port.name":      "DB ${STACK}",
 		"kuma.web.keyword.name":  "Web again",
+		"kuma.nepfleet.tag.name": "nepfleet",
 		"kuma.db.port.tag_names": `[{"name": "other", "value": "x"}, {"name": "nepfleet", "value": "h/s/db"}]`,
 		"other":                  "x",
 	}, map[string]string{"STACK": "s"})

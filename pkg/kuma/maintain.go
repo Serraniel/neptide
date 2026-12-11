@@ -57,6 +57,10 @@ func MonitorRefs(compose []byte, env map[string]string) []MonitorRef {
 	}
 	return dedup(out)
 }
+// notMonitor are the AutoKuma entity types that have a name but are no
+// monitor.
+var notMonitor = map[string]bool{"tag": true, "notification": true, "docker_host": true, "status_page": true, "maintenance": true}
+
 
 // RefsFromLabels returns the AutoKuma monitors one container or service
 // declares in its labels (kuma.<id>.<type>.name), unless it opts out.
@@ -69,7 +73,7 @@ func RefsFromLabels(labels map[string]string, env map[string]string) []MonitorRe
 	var out []MonitorRef
 	for k, v := range labels {
 		parts := strings.Split(k, ".")
-		if len(parts) == 4 && parts[0] == "kuma" && parts[3] == "name" {
+		if len(parts) == 4 && parts[0] == "kuma" && parts[3] == "name" && !notMonitor[parts[2]] {
 			key := tagValue(labels["kuma."+parts[1]+"."+parts[2]+".tag_names"], MatchTag)
 			out = append(out, MonitorRef{ID: parts[1], Name: os.Expand(v, func(n string) string { return env[n] }), Key: key})
 		}
