@@ -57,10 +57,10 @@ func MonitorRefs(compose []byte, env map[string]string) []MonitorRef {
 	}
 	return dedup(out)
 }
+
 // notMonitor are the AutoKuma entity types that have a name but are no
 // monitor.
 var notMonitor = map[string]bool{"tag": true, "notification": true, "docker_host": true, "status_page": true, "maintenance": true}
-
 
 // RefsFromLabels returns the AutoKuma monitors one container or service
 // declares in its labels (kuma.<id>.<type>.name), unless it opts out.
