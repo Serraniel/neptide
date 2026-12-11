@@ -4,6 +4,7 @@ package kuma
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -24,12 +25,20 @@ const (
 )
 
 // MonitorRef identifies a stack's monitor: ID is the AutoKuma id (the
-// <id> in kuma.<id>.<type>.name), Name its display name.
-type MonitorRef struct{ ID, Name string }
+// <id> in kuma.<id>.<type>.name), Name its display name, and Key the value
+// of its MatchTag, if its labels give it one.
+type MonitorRef struct{ ID, Name, Key string }
 
-// AutoKumaTag is the tag AutoKuma puts on monitors it manages, with the
-// label id as value.
+// AutoKumaTag is the tag AutoKuma before 1.0 put on monitors it manages,
+// with the label id as value. Later versions keep that in their own
+// database instead, so their monitors have no tag.
 const AutoKumaTag = "AutoKuma"
+
+// MatchTag is the tag whose value tells monitors apart that have the same
+// name, for example the same template on two hosts. NepFleet adds it to
+// every monitor it renders (kuma.<id>.<type>.tag_names), with a value
+// unique to the host, the stack and the id.
+const MatchTag = "nepfleet"
 
 // MonitorRefs returns the AutoKuma monitors a rendered compose file declares,
 // with ${VAR} in names taken from env.
@@ -49,6 +58,10 @@ func MonitorRefs(compose []byte, env map[string]string) []MonitorRef {
 	return dedup(out)
 }
 
+// notMonitor are the AutoKuma entity types that have a name but are no
+// monitor.
+var notMonitor = map[string]bool{"tag": true, "notification": true, "docker_host": true, "status_page": true, "maintenance": true}
+
 // RefsFromLabels returns the AutoKuma monitors one container or service
 // declares in its labels (kuma.<id>.<type>.name), unless it opts out.
 // ${VAR} in names is taken from env; labels of a running container are
@@ -60,11 +73,30 @@ func RefsFromLabels(labels map[string]string, env map[string]string) []MonitorRe
 	var out []MonitorRef
 	for k, v := range labels {
 		parts := strings.Split(k, ".")
-		if len(parts) == 4 && parts[0] == "kuma" && parts[3] == "name" {
-			out = append(out, MonitorRef{ID: parts[1], Name: os.Expand(v, func(n string) string { return env[n] })})
+		if len(parts) == 4 && parts[0] == "kuma" && parts[3] == "name" && !notMonitor[parts[2]] {
+			key := tagValue(labels["kuma."+parts[1]+"."+parts[2]+".tag_names"], MatchTag)
+			out = append(out, MonitorRef{ID: parts[1], Name: os.Expand(v, func(n string) string { return env[n] }), Key: key})
 		}
 	}
 	return dedup(out)
+}
+
+// tagValue is the value of tag name in an AutoKuma tag_names label
+// ([{"name": …, "value": …}]), or "".
+func tagValue(tagNames, name string) string {
+	var tags []struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}
+	if json.Unmarshal([]byte(tagNames), &tags) != nil {
+		return ""
+	}
+	for _, t := range tags {
+		if t.Name == name {
+			return t.Value
+		}
+	}
+	return ""
 }
 
 func dedup(refs []MonitorRef) []MonitorRef {
@@ -80,27 +112,43 @@ func dedup(refs []MonitorRef) []MonitorRef {
 	return out
 }
 
-// match finds Kuma monitors for refs: by AutoKuma tag value, else by a name
-// that exactly one monitor has. Ambiguous names are skipped and reported, so
-// another host's monitor with the same name is never silenced.
-func match(all []Monitor, refs []MonitorRef) (ids []int, ambiguous []string) {
+// Match finds Kuma monitors for refs: by MatchTag value (Key), else by
+// AutoKuma tag value, else by a name that exactly one monitor has. Ambiguous
+// names are skipped and reported, so another host's monitor with the same
+// name is never silenced. A monitor with either tag is never matched by
+// name.
+func Match(all []Monitor, refs []MonitorRef) (ids []int, ambiguous []string) {
+	byKey := map[string][]int{}
 	byTag := map[string][]int{}
-	byName := map[string][]int{} // only monitors AutoKuma does not manage
+	byName := map[string][]int{} // only monitors without a tag
 	for _, m := range all {
 		tagged := false
 		for _, t := range m.Tags {
-			if t.Name == AutoKumaTag && t.Value != "" {
+			switch {
+			case t.Value == "":
+			case t.Name == MatchTag:
+				byKey[t.Value] = append(byKey[t.Value], m.ID)
+				tagged = true
+			case t.Name == AutoKumaTag:
 				byTag[t.Value] = append(byTag[t.Value], m.ID)
 				tagged = true
 			}
 		}
-		// A monitor with an AutoKuma id belongs to that id; matching it by
-		// name could silence another host's monitor.
+		// A tagged monitor belongs to that tag; matching it by name could
+		// silence another host's monitor.
 		if !tagged {
 			byName[m.Name] = append(byName[m.Name], m.ID)
 		}
 	}
 	for _, r := range refs {
+		if r.Key != "" && len(byKey[r.Key]) > 0 {
+			if len(byKey[r.Key]) == 1 {
+				ids = append(ids, byKey[r.Key][0])
+			} else {
+				ambiguous = append(ambiguous, r.ID)
+			}
+			continue
+		}
 		switch {
 		case len(byTag[r.ID]) == 1:
 			ids = append(ids, byTag[r.ID][0])
@@ -174,7 +222,7 @@ func Open(ctx context.Context, targets []Target, monitors []MonitorRef, title, d
 			if err != nil {
 				return nil, err
 			}
-			ids, ambiguous := match(all, monitors)
+			ids, ambiguous := Match(all, monitors)
 			for _, a := range ambiguous {
 				warnings = append(warnings, fmt.Sprintf("Uptime Kuma %s: monitor %q is ambiguous (several monitors match), not put into maintenance", t.Name, a))
 			}

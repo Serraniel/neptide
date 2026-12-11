@@ -138,7 +138,7 @@ func OpenIncident(ctx context.Context, targets []Target, monitors []MonitorRef, 
 			if err != nil {
 				return 0, err
 			}
-			ids, ambiguous := match(all, monitors)
+			ids, ambiguous := Match(all, monitors)
 			for _, a := range ambiguous {
 				warnings = append(warnings, fmt.Sprintf("Uptime Kuma %s: monitor %q is ambiguous (several monitors match), no incident for it", t.Name, a))
 			}

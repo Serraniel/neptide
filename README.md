@@ -91,7 +91,7 @@ Outside the window, an update is reported as a `deferred` event (not notified by
 
 With `--kuma-url https://kuma.example.org --kuma-username neptide` and the password in `--kuma-password-file` (or `NEPTIDE_KUMA_PASSWORD`, never a flag), a container's monitors go into a manual maintenance window while it is recreated. The window ends once the health gate passes or the update is rolled back.
 
-- **Which monitors:** they're found through the container's AutoKuma labels (`kuma.<id>.<type>.name`), by AutoKuma tag or by a name exactly one monitor has. Ambiguous names are skipped, so another host's monitor is never silenced.
+- **Which monitors:** they're found through the container's AutoKuma labels (`kuma.<id>.<type>.name`), by their `nepfleet` tag (which NepFleet adds, unique per host), by the `AutoKuma` tag of AutoKuma before 1.0, or else by a name exactly one monitor has. To tell the same name on two hosts apart without NepFleet, give each monitor a `nepfleet` tag with a value unique to the host (`kuma.<id>.<type>.tag_names: '[{"name": "nepfleet", "value": "host-a/web"}]'`, with a `kuma.nepfleet.tag.name: nepfleet` and `kuma.nepfleet.tag.color` tag entity). Ambiguous names are skipped, so another host's monitor is never silenced.
 - **Opting out:** `neptide.maintenance=false` (or NepFleet's `nepfleet.maintenance=false`) keeps a container's monitors out.
 - **If neptide dies:** the window is scheduled to end by itself after the health timeout plus 45 minutes (it also covers the pull and a snapshot), so it never stays open.
 - **If Kuma is down:** the update still runs, and a warning is logged. An unreachable Kuma can add up to 30 seconds per updated container for the login, and the same again for closing the window.
