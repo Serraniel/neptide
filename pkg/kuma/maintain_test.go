@@ -86,13 +86,13 @@ func TestMatchKey(t *testing.T) {
 
 func TestRefsFromLabels(t *testing.T) {
 	got := RefsFromLabels(map[string]string{
-		"kuma.web.http.name":     "Web",
-		"kuma.web.http.url":      "https://x",
-		"kuma.db.port.name":      "DB ${STACK}",
-		"kuma.web.keyword.name":  "Web again",
-		"kuma.nepfleet.tag.name": "nepfleet",
-		"kuma.db.port.tag_names": `[{"name": "other", "value": "x"}, {"name": "nepfleet", "value": "h/s/db"}]`,
-		"other":                  "x",
+		"kuma.web.http.name":        "Web",
+		"kuma.web.http.url":         "https://x",
+		"kuma.db.port.name":         "DB ${STACK}",
+		"kuma.web.keyword.name":     "Web again",
+		"kuma.nepfleet-id.tag.name": "nepfleet-id",
+		"kuma.db.port.tag_names":    `[{"name": "other", "value": "x"}, {"name": "nepfleet-id", "value": "h/s/db"}]`,
+		"other":                     "x",
 	}, map[string]string{"STACK": "s"})
 	if len(got) != 2 || got[0].ID != "db" || got[0].Name != "DB s" || got[0].Key != "h/s/db" || got[1].ID != "web" || got[1].Key != "" {
 		t.Errorf("refs = %+v", got)

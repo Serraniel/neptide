@@ -37,8 +37,10 @@ const AutoKumaTag = "AutoKuma"
 // MatchTag is the tag whose value tells monitors apart that have the same
 // name, for example the same template on two hosts. NepFleet adds it to
 // every monitor it renders (kuma.<id>.<type>.tag_names), with a value
-// unique to the host, the stack and the id.
-const MatchTag = "nepfleet"
+// unique to the host, the stack and the id. Its AutoKuma id is the same,
+// because tag_names names a tag by its id; it isn't "nepfleet", which the
+// uptime-kuma template already uses for its notification.
+const MatchTag = "nepfleet-id"
 
 // MonitorRefs returns the AutoKuma monitors a rendered compose file declares,
 // with ${VAR} in names taken from env.
