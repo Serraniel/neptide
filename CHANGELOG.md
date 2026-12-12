@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.1](https://github.com/Serraniel/neptide/compare/v0.2.0...v0.2.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** Go 1.27.5 and x/net 0.64.0 for GO-2026-7052 ([#74](https://github.com/Serraniel/neptide/issues/74)) ([8abba44](https://github.com/Serraniel/neptide/commit/8abba44e02cb0f6264be1a2e3596779476ddc2df))
+* **deps:** gorilla/websocket with a random mask key (GO-2026-6278) ([#68](https://github.com/Serraniel/neptide/issues/68)) ([71467c6](https://github.com/Serraniel/neptide/commit/71467c64e956c2f78056acdf2a3a19c217722768))
+* **kuma:** call the match tag nepfleet-id ([#76](https://github.com/Serraniel/neptide/issues/76)) ([b5096ae](https://github.com/Serraniel/neptide/commit/b5096aefc49b0677c68aec78ad23984b4db785f3))
+* **kuma:** match monitors by a nepfleet tag ([#75](https://github.com/Serraniel/neptide/issues/75)) ([9838f5e](https://github.com/Serraniel/neptide/commit/9838f5eabd7752b63469bb604fa9b26d69992b7f))
+
+
+### Dependencies
+
+* Bump github.com/coder/websocket from 1.8.15 to 1.8.16 in the go group ([#73](https://github.com/Serraniel/neptide/issues/73)) ([20970ec](https://github.com/Serraniel/neptide/commit/20970ecfa3360542f46177653d0eecfeb9210da9))
+* Bump github.com/nicholas-fedor/shoutrrr from 0.23.0 to 0.24.0 in the go group ([#63](https://github.com/Serraniel/neptide/issues/63)) ([3e44487](https://github.com/Serraniel/neptide/commit/3e444872c22a885e447b51c488f43a1178b52c54))
+* Bump github.com/nicholas-fedor/shoutrrr from 0.25.0 to 0.25.1 in the go group ([#70](https://github.com/Serraniel/neptide/issues/70)) ([3d10b97](https://github.com/Serraniel/neptide/commit/3d10b97e60b799e7d8d71d0f7ca81ba8b8a917bd))
+* Bump golang from `0a5f7fe` to `70bd7dd` ([#65](https://github.com/Serraniel/neptide/issues/65)) ([655f13b](https://github.com/Serraniel/neptide/commit/655f13b86e9ceedc7bf3c5dca260ece46191a609))
+* Bump the go group across 1 directory with 2 updates ([#69](https://github.com/Serraniel/neptide/issues/69)) ([e775224](https://github.com/Serraniel/neptide/commit/e775224b75c8eeb8a0220338674990c7355f6cf6))
+
 ## [0.2.0](https://github.com/Serraniel/neptide/compare/v0.1.1...v0.2.0) (2026-11-14)
 
 
