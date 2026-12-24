@@ -53,6 +53,8 @@ jobs:
       - run: CGO_ENABLED=0 go build -o /tmp/neptide ./cmd/neptide
       - name: Compose update and rollback
         run: test/integration/compose.sh /tmp/neptide
+      - name: Checks and updates on request, over MCP
+        run: test/integration/mcp.sh /tmp/neptide
       - name: Data-safe rollback with volume snapshots
         run: test/integration/snapshot.sh /tmp/neptide
       - name: Containers sharing a network namespace follow their parent
