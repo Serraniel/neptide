@@ -23,6 +23,7 @@ import (
 	_ "time/tzdata" // the image has no zoneinfo; windows follow TZ
 
 	"github.com/Serraniel/neptide/internal/metrics"
+	"github.com/Serraniel/neptide/internal/status"
 	"github.com/Serraniel/neptide/internal/updater"
 	"github.com/Serraniel/neptide/pkg/engine"
 	"github.com/Serraniel/neptide/pkg/kuma"
@@ -77,6 +78,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "neptide %s (%s)\n", buildVersion, commit)
 		return nil
 	}
+	if len(args) > 0 && args[0] == "status" {
+		return cmdStatus(args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("neptide", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	interval := fs.Duration("interval", envDuration("INTERVAL", 6*time.Hour), "time between checks")
@@ -101,7 +105,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	kumaURL := fs.String("kuma-url", env("KUMA_URL", ""), "Uptime Kuma base URL: monitors from a container's kuma.* labels go into maintenance while it is updated (off when empty)")
 	kumaUser := fs.String("kuma-username", env("KUMA_USERNAME", ""), "Uptime Kuma user")
 	kumaPassFile := fs.String("kuma-password-file", env("KUMA_PASSWORD_FILE", ""), "file with the Uptime Kuma password (or set NEPTIDE_KUMA_PASSWORD)")
-	metricsAddr := fs.String("metrics-listen", env("METRICS_LISTEN", ""), "serve Prometheus metrics on this address, e.g. :9090 (off when empty)")
+	metricsAddr := fs.String("metrics-listen", env("METRICS_LISTEN", ""), "serve Prometheus metrics and /status on this address, e.g. :9090 (off when empty)")
+	statusFile := fs.String("status-file", env("STATUS_FILE", ""), "keep the state of every target in this file, for neptide status (off when empty)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -181,10 +186,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	m := metrics.New(buildVersion)
+	st := status.New(buildVersion, *statusFile)
+	if err := st.Load(); err != nil {
+		log.Warn("the old status is not used", "err", err)
+	}
 	if *metricsAddr != "" && *once {
 		log.Warn("--metrics-listen is ignored with --once")
 	} else if *metricsAddr != "" {
-		srv := &http.Server{Addr: *metricsAddr, Handler: m.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+		srv := &http.Server{Addr: *metricsAddr, Handler: endpoints(m, st), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
 		ln, err := net.Listen("tcp", *metricsAddr)
 		if err != nil {
 			return fmt.Errorf("metrics: %w", err)
@@ -210,13 +219,26 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if !errors.Is(err, context.Canceled) {
 			m.Cycle(start, events, err)
 		}
+		var next time.Time
+		wait := nextCycle(*interval, u.NextWindow())
+		if !*once {
+			next = time.Now().Add(wait)
+		}
+		if err == nil && ctx.Err() != nil {
+			err = errors.New("neptide was stopped during the check")
+		}
+		rep := st.Cycle(start, next, u.Checks(), events, err)
+		log.Info("cycle finished", rep.Summary()...)
+		if err := st.Save(); err != nil {
+			log.Warn("status not written", "err", err)
+		}
 		if *once {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(nextCycle(*interval, u.NextWindow())):
+		case <-time.After(wait):
 		}
 	}
 }

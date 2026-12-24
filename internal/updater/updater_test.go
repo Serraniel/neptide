@@ -40,8 +40,8 @@ func TestSkip(t *testing.T) {
 		{map[string]string{"neptide.self": "true"}, true},
 		{map[string]string{"neptide.enable": "true"}, false},
 	} {
-		if got := skip(c.labels); got != c.want {
-			t.Errorf("skip(%v) = %v", c.labels, got)
+		if got := skip(c.labels); (got != "") != c.want {
+			t.Errorf("skip(%v) = %q", c.labels, got)
 		}
 	}
 }

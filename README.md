@@ -48,7 +48,34 @@ On Swarm, put labels under `deploy.labels`, the service labels. Images pinned to
 
 Every flag can also be set as an environment variable, `NEPTIDE_<FLAG>`; for example `--monitor-only` becomes `NEPTIDE_MONITOR_ONLY=true`.
 
-`--interval 6h` · `--window` · `--once` · `--monitor-only` · `--all` · `--track` · `--health-timeout` · `--stable 15s` · `--swarm-timeout 15m` · `--containers` / `--services` · `--notify <urls>` · `--notify-digest` · `--notify-on available,beyond_track,updated,rolled_back,failed` · `--docker-config` · `--insecure-registries` · `--metrics-listen` · `--kuma-url` / `--kuma-username` / `--kuma-password-file` · `--log-json`
+`--interval 6h` · `--window` · `--once` · `--monitor-only` · `--all` · `--track` · `--health-timeout` · `--stable 15s` · `--swarm-timeout 15m` · `--containers` / `--services` · `--notify <urls>` · `--notify-digest` · `--notify-on available,beyond_track,updated,rolled_back,failed` · `--docker-config` · `--insecure-registries` · `--metrics-listen` · `--status-file` · `--kuma-url` / `--kuma-username` / `--kuma-password-file` · `--log-json`
+
+### Status
+
+With `--status-file /state/status.json`, neptide writes down after every cycle what it found out about each target. `neptide status` prints it (`--json` for scripts):
+
+```console
+$ docker compose exec neptide /neptide status
+neptide v0.3.0, last check 12m ago, next 2026-12-24 18:00
+
+NAME      RESULT       IMAGE                      DIGEST        TRACK   LAST UPDATE         REASON
+api       rolled_back  ghcr.io/acme/api:2.1.0     3f1c0a9be2d4  minor   rolled_back 12m ago unhealthy after 2m0s: ...
+db        skipped      postgres@sha256:4ec3...    4ec37d2a07a0  digest  -                   pinned to a digest
+web       current      ghcr.io/acme/web:latest    9b2e6c51d7aa  digest  updated 3d ago
+```
+
+| Result | Meaning |
+|---|---|
+| `current` | nothing newer on its track |
+| `updated` | updated in the last cycle |
+| `rolled_back` | the new version failed its health gate, the old one runs again |
+| `pending` | an update waits: `deferred` until its maintenance window, or `notify only` |
+| `skipped` | never updated; the reason says why |
+| `failed` | the check or the update failed; the reason says how |
+
+- **Last update** stays when later cycles find nothing to do, and the file survives a restart if `/state` is a volume, as in `compose.yaml`. The image runs as user 65532: a bind mount has to be writable for it.
+- **Over HTTP:** `--metrics-listen` serves the same JSON at `/status`, with or without a file. It names your containers and images and has no authentication, so keep it on an internal network.
+- **In the log:** every cycle ends with one `cycle finished` line that counts the results and says why targets were not updated.
 
 ### Metrics
 

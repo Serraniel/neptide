@@ -14,9 +14,11 @@ services:
     user: "65532:${DOCKER_GID:?set DOCKER_GID}"
     environment:
       NEPTIDE_CONTAINERS: "false"
+      NEPTIDE_STATUS_FILE: /state/status.json
       NEPTIDE_NOTIFY: ${NEPTIDE_NOTIFY:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - state:/state
     deploy:
       replicas: 1
       placement:
@@ -31,10 +33,16 @@ services:
     user: "65532:${DOCKER_GID:?set DOCKER_GID}"
     environment:
       NEPTIDE_SERVICES: "false"
+      NEPTIDE_STATUS_FILE: /state/status.json
       NEPTIDE_NOTIFY: ${NEPTIDE_NOTIFY:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - state:/state
     deploy:
       mode: global
       labels:
         neptide.enable: "true"
+
+# Local to each node: a service moved to another node starts a new history.
+volumes:
+  state:

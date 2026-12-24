@@ -17,10 +17,15 @@ services:
       NEPTIDE_MONITOR_ONLY: "false"
       NEPTIDE_NOTIFY: ${NEPTIDE_NOTIFY:-}  # e.g. discord://token@id, ntfy://ntfy.sh/topic
       NEPTIDE_SERVICES: "false"        # not a swarm; see stack.yaml for swarms
+      NEPTIDE_STATUS_FILE: /state/status.json  # docker compose exec neptide /neptide status
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - state:/state
       # Registry credentials for private images (read-only):
       # - ${HOME}/.docker/config.json:/config/config.json:ro
     # environment: NEPTIDE_DOCKER_CONFIG_FILE: /config/config.json
     labels:
       neptide.self: "true"
+
+volumes:
+  state:
