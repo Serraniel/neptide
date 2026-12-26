@@ -90,6 +90,29 @@ func TestCycle(t *testing.T) {
 	}
 }
 
+func TestPartial(t *testing.T) {
+	s := New("v1", "")
+	start := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	s.Cycle(start, start.Add(time.Hour), []updater.Check{{Target: "web"}, {Target: "db"}}, nil, errors.New("swarm info"))
+	s.Partial(start.Add(time.Minute), []updater.Check{{Target: "web", Image: "web:2"}},
+		[]updater.Event{{Kind: updater.Updated, Target: "web", From: "web:1", To: "web:2"}})
+	r := s.Report()
+	got := byName(r)
+	if w := got["container/web"]; w.Result != Updated || w.LastUpdate == nil || w.LastUpdate.To != "web:2" {
+		t.Errorf("web after its update on request: %+v", w)
+	}
+	if d := got["container/db"]; d.Result != Current || !d.CheckedAt.Equal(start) {
+		t.Errorf("db was not part of the run: %+v", d)
+	}
+	if !r.CheckedAt.Equal(start) || r.Error == "" || r.NextCheck == nil {
+		t.Errorf("a run on request is no cycle: %+v", r)
+	}
+	s.SetNext(start.Add(time.Minute))
+	if n := s.Report().NextCheck; !n.Equal(start.Add(time.Minute)) {
+		t.Errorf("next check %v", n)
+	}
+}
+
 func TestPrint(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	due := now.Add(-time.Hour)

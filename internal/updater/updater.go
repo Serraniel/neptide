@@ -98,6 +98,9 @@ type Options struct {
 	SnapshotKeep int
 	// ForceNotify reports updates without applying them, whatever labels say.
 	ForceNotify bool
+	// Only limits a cycle to the container or service of this name (empty:
+	// all of them).
+	Only string
 	// SwarmTimeout bounds one service update.
 	SwarmTimeout time.Duration
 	// Kuma instances whose monitors (matched by the container's AutoKuma
@@ -160,6 +163,74 @@ func (u *Updater) check(name string, swarm bool) *Check {
 	return c
 }
 
+// With is an updater with the same collaborators and other options, for a
+// run on request. It neither notifies nor moves NextWindow of this one. Never
+// run both at once: they would work on the same containers.
+func (u *Updater) With(o Options) *Updater {
+	return &Updater{Engine: u.Engine, Registry: u.Registry, Log: u.Log, Opts: o, Now: u.Now, Signatures: u.signatures()}
+}
+
+// Target is a container or service neptide looks after.
+type Target struct {
+	Name  string `json:"name"`
+	Swarm bool   `json:"swarm"`
+	Image string `json:"image"`
+	State string `json:"state,omitempty"`
+	// Mode, Track and Window are what applies to it, labels and defaults
+	// together.
+	Mode   string `json:"mode,omitempty"`
+	Track  string `json:"track,omitempty"`
+	Window string `json:"window,omitempty"`
+	// Error is a label neptide can't read.
+	Error string `json:"error,omitempty"`
+}
+
+// Targets lists what a cycle looks at, without asking any registry.
+func (u *Updater) Targets(ctx context.Context) ([]Target, error) {
+	var labels []string
+	if !u.Opts.All {
+		labels = []string{rollout.LabelEnable + "=true"}
+	}
+	out := []Target{}
+	add := func(t Target, l map[string]string) {
+		pol, err := u.policy(l)
+		if err != nil {
+			t.Error = err.Error()
+		} else if !pol.Enabled {
+			return
+		} else {
+			t.Mode, t.Track, t.Window = fmt.Sprint(pol.Mode), fmt.Sprint(pol.Track), pol.Window.String()
+		}
+		out = append(out, t)
+	}
+	if !u.Opts.SkipContainers {
+		containers, err := u.Engine.Containers(ctx, labels...)
+		if err != nil {
+			return nil, fmt.Errorf("list containers: %w", err)
+		}
+		for _, c := range containers {
+			if skip(c.Labels) == "" {
+				add(Target{Name: strings.TrimPrefix(firstOr(c.Names, c.ID), "/"), Image: c.Image, State: c.State}, c.Labels)
+			}
+		}
+	}
+	if u.Opts.SkipServices {
+		return out, nil
+	}
+	manager, err := u.Engine.SwarmActive(ctx)
+	if err != nil || !manager {
+		return out, err
+	}
+	services, err := u.Engine.Services(ctx, labels...)
+	if err != nil {
+		return nil, fmt.Errorf("list services: %w", err)
+	}
+	for i := range services {
+		add(Target{Name: services[i].Name(), Swarm: true, Image: services[i].Image()}, services[i].Labels())
+	}
+	return out, nil
+}
+
 // Run performs one cycle and returns the events it produced.
 func (u *Updater) Run(ctx context.Context) ([]Event, error) {
 	u.wake = time.Time{}
@@ -200,6 +271,9 @@ func (u *Updater) Run(ctx context.Context) ([]Event, error) {
 	}
 	for _, c := range containers {
 		name := strings.TrimPrefix(firstOr(c.Names, c.ID), "/")
+		if u.Opts.Only != "" && name != u.Opts.Only {
+			continue
+		}
 		chk := u.check(name, false)
 		if why := skip(c.Labels); why != "" {
 			chk.Skipped = why
@@ -223,6 +297,9 @@ func (u *Updater) Run(ctx context.Context) ([]Event, error) {
 			return events, fmt.Errorf("list services: %w", err)
 		}
 		for i := range services {
+			if u.Opts.Only != "" && services[i].Name() != u.Opts.Only {
+				continue
+			}
 			u.service(ctx, &services[i], u.check(services[i].Name(), true), emit)
 		}
 	}

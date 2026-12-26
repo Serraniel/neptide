@@ -145,6 +145,10 @@ func (s *Store) Save() error {
 func (s *Store) Report() Report {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.report()
+}
+
+func (s *Store) report() Report {
 	rep := s.rep
 	rep.Targets = slices.Clone(rep.Targets)
 	return rep
@@ -161,8 +165,44 @@ func (t *Target) key() key { return key{t.Kind == "service", t.Name} }
 // zero.
 func (s *Store) Cycle(start, next time.Time, checks []updater.Check, events []updater.Event, err error) Report {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Whatever a broken cycle didn't reach keeps its older state.
+	s.rep.Targets = merge(s.rep.Targets, start, checks, events, err != nil)
+	s.rep.CheckedAt, s.rep.NextCheck, s.rep.Error = start.UTC().Truncate(time.Second), nil, ""
+	if !next.IsZero() {
+		s.setNext(next)
+	}
+	if err != nil {
+		s.rep.Error = err.Error()
+	}
+	return s.report()
+}
+
+// Partial records a run on request between two cycles: the targets it looked
+// at change, everything else stays.
+func (s *Store) Partial(start time.Time, checks []updater.Check, events []updater.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rep.Targets = merge(s.rep.Targets, start, checks, events, true)
+}
+
+// SetNext changes when the next cycle starts.
+func (s *Store) SetNext(next time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setNext(next)
+}
+
+func (s *Store) setNext(next time.Time) {
+	n := next.UTC().Truncate(time.Second)
+	s.rep.NextCheck = &n
+}
+
+// merge returns the targets after a run. Those it didn't check are gone,
+// unless keep is set.
+func merge(before []Target, start time.Time, checks []updater.Check, events []updater.Event, keep bool) []Target {
 	old := map[key]Target{}
-	for _, t := range s.rep.Targets {
+	for _, t := range before {
 		old[t.key()] = t
 	}
 	// Stopping neptide fails the check it is in: that says nothing about the
@@ -199,7 +239,7 @@ func (s *Store) Cycle(start, next time.Time, checks []updater.Check, events []up
 			apply(&targets[i], e)
 		}
 	}
-	if err != nil {
+	if keep {
 		for k, t := range old {
 			if _, seen := index[k]; !seen {
 				targets = append(targets, t)
@@ -209,16 +249,7 @@ func (s *Store) Cycle(start, next time.Time, checks []updater.Check, events []up
 	slices.SortFunc(targets, func(a, b Target) int {
 		return strings.Compare(a.Kind+"/"+a.Name, b.Kind+"/"+b.Name)
 	})
-	s.rep.CheckedAt, s.rep.NextCheck, s.rep.Error, s.rep.Targets = at, nil, "", targets
-	if !next.IsZero() {
-		n := next.UTC().Truncate(time.Second)
-		s.rep.NextCheck = &n
-	}
-	if err != nil {
-		s.rep.Error = err.Error()
-	}
-	s.mu.Unlock()
-	return s.Report()
+	return targets
 }
 
 func apply(t *Target, e updater.Event) {

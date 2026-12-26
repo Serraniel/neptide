@@ -18,6 +18,10 @@ services:
       NEPTIDE_NOTIFY: ${NEPTIDE_NOTIFY:-}  # e.g. discord://token@id, ntfy://ntfy.sh/topic
       NEPTIDE_SERVICES: "false"        # not a swarm; see stack.yaml for swarms
       NEPTIDE_STATUS_FILE: /state/status.json  # docker compose exec neptide /neptide status
+      # For AI agents, see README.md; publish the port on loopback only:
+      # NEPTIDE_MCP_LISTEN: ":9091"
+      # NEPTIDE_MCP_TOKEN: ${NEPTIDE_MCP_TOKEN:?openssl rand -hex 32}
+    # ports: ["127.0.0.1:9091:9091"]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - state:/state
