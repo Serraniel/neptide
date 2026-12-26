@@ -37,6 +37,31 @@ func TestNextKeepsPrecisionAndScheme(t *testing.T) {
 	}
 }
 
+// A floating tag already gets the releases inside it: 9.2-alpine isn't
+// behind 9.2.2-alpine, and v11 isn't behind v11.4.0.
+func TestNextFloatingTag(t *testing.T) {
+	tags := []string{"9.2-alpine", "9.2.0-alpine", "9.2.2-alpine", "9.3.0-alpine", "10.0.1-alpine"}
+	for _, tc := range []struct {
+		track        Track
+		next, newest string
+	}{
+		{Patch, "", "10.0.1-alpine"},
+		{Minor, "9.3.0-alpine", "10.0.1-alpine"},
+		{Major, "10.0.1-alpine", "10.0.1-alpine"},
+	} {
+		next, newest := Next("9.2-alpine", tags, tc.track)
+		if next != tc.next || newest != tc.newest {
+			t.Errorf("%s: got (%q, %q), want (%q, %q)", tc.track, next, newest, tc.next, tc.newest)
+		}
+	}
+	if next, newest := Next("9.2-alpine", []string{"9.2.0-alpine", "9.2.2-alpine"}, Minor); next != "" || newest != "" {
+		t.Errorf("only releases inside the tag: got (%q, %q)", next, newest)
+	}
+	if next, _ := Next("v11", []string{"v11.4.0", "v11.5.1"}, Major); next != "" {
+		t.Errorf("v11 gets v11.x itself: got %q", next)
+	}
+}
+
 func TestUnversionedTag(t *testing.T) {
 	if next, newest := Next("latest", []string{"1.0"}, Major); next != "" || newest != "" {
 		t.Errorf("latest has no version line, got (%q, %q)", next, newest)
