@@ -89,7 +89,8 @@ func at(n []int, i int) int {
 
 // Candidates returns every tag in tags that belongs to the same release line
 // as current: same prefix and suffix, at least as many components (so date
-// tags like 2026110213 never compete with 10.11.11), and newer.
+// tags like 2026110213 never compete with 10.11.11), and newer. A release
+// inside a floating tag isn't newer: 9.2 already is 9.2.2.
 // The result is sorted oldest first.
 func Candidates(current string, tags []string) []Tag {
 	cur, ok := Parse(current)
@@ -100,6 +101,9 @@ func Candidates(current string, tags []string) []Tag {
 	for _, t := range tags {
 		v, ok := Parse(t)
 		if !ok || v.Prefix != cur.Prefix || v.Suffix != cur.Suffix || len(v.Nums) < len(cur.Nums) {
+			continue
+		}
+		if len(v.Nums) > len(cur.Nums) && slices.Equal(v.Nums[:len(cur.Nums)], cur.Nums) {
 			continue
 		}
 		if Compare(v, cur) > 0 {
