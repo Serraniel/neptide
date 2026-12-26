@@ -48,7 +48,7 @@ On Swarm, put labels under `deploy.labels`, the service labels. Images pinned to
 
 Every flag can also be set as an environment variable, `NEPTIDE_<FLAG>`; for example `--monitor-only` becomes `NEPTIDE_MONITOR_ONLY=true`.
 
-`--interval 6h` · `--window` · `--once` · `--monitor-only` · `--all` · `--track` · `--health-timeout` · `--stable 15s` · `--swarm-timeout 15m` · `--containers` / `--services` · `--notify <urls>` · `--notify-digest` · `--notify-on available,beyond_track,updated,rolled_back,failed` · `--docker-config` · `--insecure-registries` · `--metrics-listen` · `--kuma-url` / `--kuma-username` / `--kuma-password-file` · `--log-json`
+`--interval 6h` · `--window` · `--once` · `--monitor-only` · `--all` · `--track` · `--health-timeout` · `--stable 15s` · `--swarm-timeout 15m` · `--containers` / `--services` · `--notify <urls>` · `--notify-digest` · `--notify-on available,beyond_track,updated,rolled_back,failed` · `--docker-config` · `--insecure-registries` · `--metrics-listen` · `--mcp-listen` / `--mcp-token-file` · `--kuma-url` / `--kuma-username` / `--kuma-password-file` · `--log-json`
 
 ### Metrics
 
@@ -60,6 +60,29 @@ Every flag can also be set as an environment variable, `NEPTIDE_<FLAG>`; for exa
 - `build_info{version}` is always 1.
 
 A cycle counts as a success only if every target was checked and handled; a failed or rolled-back target makes it `partial`. To notice a stuck or failing updater, alert on `time() - neptide_last_success_timestamp_seconds > 2 * <interval> + <longest cycle>` with a `for:` of a few minutes; a cycle with health gates or swarm updates can take a while, and the value is 0 until the first success. `increase(neptide_events_total{kind=~"failed|rolled_back"}[1h]) > 0` reports individual failures right away. The endpoint has no authentication and reveals container names, so keep it on an internal network.
+
+### AI agents (MCP)
+
+`--mcp-listen :9091` lets an AI agent such as Claude Code use neptide over the [Model Context Protocol](https://modelcontextprotocol.io), at `/mcp`. It is off by default, and needs a token of at least 32 characters in `--mcp-token-file` or `NEPTIDE_MCP_TOKEN` (never a flag).
+
+| Tool | What it does |
+|---|---|
+| `status` | version, settings, when the next cycle starts, and the last 30 runs with their events |
+| `list_targets` | the containers and services neptide looks after, with mode, track and window |
+| `check_updates` | asks the registries what is newer, for one target or all; changes nothing |
+| `run_updates` | applies updates now, for one target or all, as a normal cycle would |
+| `get_run` | one run's result, for runs longer than the 50 seconds a call waits |
+
+- **The rules stay:** `--monitor-only`, `neptide.mode`, windows, signatures, the health gate and rollback apply as always. The agent only decides when neptide looks.
+- **One at a time:** runs on request wait for a running cycle, and the other way round. They don't move the schedule and don't count in `/metrics`. Updates they apply are notified.
+- **The token can update every target,** so treat it like a password. The endpoint is plain HTTP: bind it to loopback (in a container, publish `127.0.0.1:9091:9091`) and reach it through SSH or a tunnel that adds TLS and its own access check.
+
+```sh
+ssh -N -L 9091:127.0.0.1:9091 me@server &
+claude mcp add --transport http neptide http://127.0.0.1:9091/mcp --header "Authorization: Bearer $TOKEN"
+```
+
+With NepFleet, [its MCP endpoint](https://github.com/Serraniel/nepfleet/blob/main/docs/mcp.md) covers the rest: stacks, logs, debugging.
 
 ### Hooks
 

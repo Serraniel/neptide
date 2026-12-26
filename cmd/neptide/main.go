@@ -22,6 +22,7 @@ import (
 	"time"
 	_ "time/tzdata" // the image has no zoneinfo; windows follow TZ
 
+	"github.com/Serraniel/neptide/internal/mcpserver"
 	"github.com/Serraniel/neptide/internal/metrics"
 	"github.com/Serraniel/neptide/internal/updater"
 	"github.com/Serraniel/neptide/pkg/engine"
@@ -102,6 +103,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	kumaUser := fs.String("kuma-username", env("KUMA_USERNAME", ""), "Uptime Kuma user")
 	kumaPassFile := fs.String("kuma-password-file", env("KUMA_PASSWORD_FILE", ""), "file with the Uptime Kuma password (or set NEPTIDE_KUMA_PASSWORD)")
 	metricsAddr := fs.String("metrics-listen", env("METRICS_LISTEN", ""), "serve Prometheus metrics on this address, e.g. :9090 (off when empty)")
+	mcpAddr := fs.String("mcp-listen", env("MCP_LISTEN", ""), "serve MCP on this address, so AI agents can check for and run updates, e.g. 127.0.0.1:9091 (off when empty)")
+	mcpTokenFile := fs.String("mcp-token-file", env("MCP_TOKEN_FILE", ""), "file with the token agents must send (or set NEPTIDE_MCP_TOKEN)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -197,11 +200,30 @@ func run(args []string, stdout, stderr io.Writer) error {
 		defer func() { _ = srv.Close() }()
 		log.Info("metrics on " + ln.Addr().String() + "/metrics")
 	}
+	agents := mcpserver.New(buildVersion, map[string]string{
+		"interval": interval.String(), "monitorOnly": strconv.FormatBool(*monitor), "all": strconv.FormatBool(*all),
+		"track": *track, "window": *windowSpec, "healthTimeout": healthTimeout.String(), "timeZone": time.Now().Format("MST -0700"),
+	}, u.Targets)
+	if *mcpAddr != "" && *once {
+		log.Warn("--mcp-listen is ignored with --once")
+	} else if *mcpAddr != "" {
+		token, err := mcpToken(*mcpTokenFile)
+		if err != nil {
+			return err
+		}
+		stopMCP, err := startMCP(*mcpAddr, token, agents, log)
+		if err != nil {
+			return err
+		}
+		defer stopMCP()
+	}
 	log.Info("neptide started", "version", buildVersion, "interval", interval.String(), "monitor_only", *monitor,
 		"time_zone", time.Now().Format("MST -0700"))
 	for {
 		start := time.Now()
+		cycle := agents.Begin("")
 		events, err := u.Run(ctx)
+		agents.End(cycle.ID, events, err)
 		// Also when stopping: updates done before the signal must be reported.
 		notifier.Flush()
 		if err != nil && !errors.Is(err, context.Canceled) {
@@ -213,10 +235,22 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if *once {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(nextCycle(*interval, u.NextWindow())):
+		next := time.Now().Add(nextCycle(*interval, u.NextWindow()))
+		for due := false; !due; {
+			agents.SetNext(next)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(time.Until(next)):
+				due = true
+			case id := <-agents.Requests():
+				window := onRequest(ctx, u, agents, id, log)
+				notifier.Flush()
+				// An update it deferred may be news to the schedule.
+				if at := time.Now().Add(nextCycle(*interval, window)); !window.IsZero() && at.Before(next) {
+					next = at
+				}
+			}
 		}
 	}
 }
