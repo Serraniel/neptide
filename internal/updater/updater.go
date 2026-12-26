@@ -72,6 +72,18 @@ func (e Event) String() string {
 	}
 }
 
+// Check is what a cycle found out about one target, whether or not there
+// was something to report. Together with the events it says what happened.
+type Check struct {
+	Target string // container or service name
+	Swarm  bool
+	Image  string // what it runs, after an update the new one
+	Digest string // empty when unknown
+	Track  string
+	// Skipped is why the target was not checked for updates.
+	Skipped string
+}
+
 // Options configure the updater.
 type Options struct {
 	// All updates every container unless labelled neptide.enable=false.
@@ -111,7 +123,8 @@ type Updater struct {
 	Signatures *sigcheck.Checker
 	sigOnce    sync.Once
 
-	wake time.Time
+	wake   time.Time
+	checks []*Check
 }
 
 // deferUntil remembers when the window of a deferred update opens next.
@@ -133,6 +146,21 @@ func (u *Updater) now() time.Time {
 		return u.Now()
 	}
 	return time.Now()
+}
+
+// Checks are the targets the last cycle looked at.
+func (u *Updater) Checks() []Check {
+	out := make([]Check, len(u.checks))
+	for i, c := range u.checks {
+		out[i] = *c
+	}
+	return out
+}
+
+func (u *Updater) check(name string, swarm bool) *Check {
+	c := &Check{Target: name, Swarm: swarm}
+	u.checks = append(u.checks, c)
+	return c
 }
 
 // With is an updater with the same collaborators and other options, for a
@@ -181,7 +209,7 @@ func (u *Updater) Targets(ctx context.Context) ([]Target, error) {
 			return nil, fmt.Errorf("list containers: %w", err)
 		}
 		for _, c := range containers {
-			if !skip(c.Labels) {
+			if skip(c.Labels) == "" {
 				add(Target{Name: strings.TrimPrefix(firstOr(c.Names, c.ID), "/"), Image: c.Image, State: c.State}, c.Labels)
 			}
 		}
@@ -206,6 +234,7 @@ func (u *Updater) Targets(ctx context.Context) ([]Target, error) {
 // Run performs one cycle and returns the events it produced.
 func (u *Updater) Run(ctx context.Context) ([]Event, error) {
 	u.wake = time.Time{}
+	u.checks = nil
 	var events []Event
 	emit := func(e Event) {
 		events = append(events, e)
@@ -241,15 +270,17 @@ func (u *Updater) Run(ctx context.Context) ([]Event, error) {
 		deps = dependents(all)
 	}
 	for _, c := range containers {
-		if skip(c.Labels) {
-			continue
-		}
 		name := strings.TrimPrefix(firstOr(c.Names, c.ID), "/")
 		if u.Opts.Only != "" && name != u.Opts.Only {
 			continue
 		}
+		chk := u.check(name, false)
+		if why := skip(c.Labels); why != "" {
+			chk.Skipped = why
+			continue
+		}
 		// By name: an earlier update in this cycle may have replaced it.
-		u.container(ctx, name, c.Labels, deps, emit)
+		u.container(ctx, name, c.Labels, deps, chk, emit)
 		u.scheduledRestart(ctx, name, c.Labels, deps, emit)
 	}
 
@@ -269,7 +300,7 @@ func (u *Updater) Run(ctx context.Context) ([]Event, error) {
 			if u.Opts.Only != "" && services[i].Name() != u.Opts.Only {
 				continue
 			}
-			u.service(ctx, &services[i], emit)
+			u.service(ctx, &services[i], u.check(services[i].Name(), true), emit)
 		}
 	}
 	return events, nil
@@ -403,7 +434,7 @@ func (u *Updater) follow(ctx context.Context, parent, oldID string, after *engin
 	}
 }
 
-func (u *Updater) container(ctx context.Context, name string, labels map[string]string, deps map[string][]engine.ContainerSummary, emit func(Event)) {
+func (u *Updater) container(ctx context.Context, name string, labels map[string]string, deps map[string][]engine.ContainerSummary, chk *Check, emit func(Event)) {
 	fail := func(err error) { emit(Event{Kind: Failed, Target: name, Err: err}) }
 	pol, err := u.policy(labels)
 	if err != nil {
@@ -411,8 +442,10 @@ func (u *Updater) container(ctx context.Context, name string, labels map[string]
 		return
 	}
 	if !pol.Enabled {
+		chk.Skipped = "turned off with " + rollout.LabelEnable + "=false"
 		return
 	}
+	chk.Track = string(pol.Track)
 	// With the other labels, so a typo shows before an update is due.
 	hooks, err := rollout.HooksFrom(labels)
 	if err != nil {
@@ -425,6 +458,7 @@ func (u *Updater) container(ctx context.Context, name string, labels map[string]
 		return
 	}
 	id := ct.ID
+	chk.Image = ct.ConfigImage()
 	if autoRemove(ct) {
 		// docker run --rm: the daemon deletes the old container as soon as
 		// it stops, so there is nothing to roll back to.
@@ -432,14 +466,20 @@ func (u *Updater) container(ctx context.Context, name string, labels map[string]
 		return
 	}
 	ref, err := registry.ParseRef(ct.ConfigImage())
-	if err != nil || ref.Digest != "" {
-		return // built locally, or pinned to a digest on purpose
+	if err != nil {
+		chk.Skipped = "its image is not a reference to a registry"
+		return
+	}
+	if ref.Digest != "" {
+		chk.Digest, chk.Skipped = ref.Digest, "pinned to a digest"
+		return
 	}
 	var running string
 	if img, err := u.Engine.InspectImage(ctx, ct.Image); err == nil {
 		running = repoDigest(img.RepoDigests, ref)
 		if running == "" {
-			return // no registry digest: a locally built image
+			chk.Skipped = "built locally: its image has no digest from a registry"
+			return
 		}
 	} else if engine.IsNotFound(err) {
 		// The running image lost its tag (a newer one was pulled or built under
@@ -448,11 +488,17 @@ func (u *Updater) container(ctx context.Context, name string, labels map[string]
 		// digest counts as an update. Locally built tags are still skipped.
 		tagged, terr := u.Engine.InspectImage(ctx, ct.ConfigImage())
 		if terr != nil || repoDigest(tagged.RepoDigests, ref) == "" {
+			chk.Skipped = "its image is gone from this host and its tag has no digest from a registry"
 			return
 		}
 	} else {
 		fail(err)
 		return
+	}
+	chk.Digest = running
+	if running == "" {
+		// Only for the status: newer daemons record it on the container.
+		chk.Digest, _ = u.Engine.ManifestDigest(ctx, id)
 	}
 	next, beyond, err := u.plan(ctx, ref, running, pol)
 	if err != nil {
@@ -505,6 +551,7 @@ func (u *Updater) container(ctx context.Context, name string, labels map[string]
 	case err != nil:
 		fail(err)
 	default:
+		chk.Image, chk.Digest = next.WithDigest("").String(), next.Digest
 		emit(Event{Kind: Updated, Target: name, From: from, To: to})
 	}
 }
@@ -546,7 +593,7 @@ func (k kumaWindow) close(ctx context.Context) {
 	}
 }
 
-func (u *Updater) service(ctx context.Context, svc *engine.Service, emit func(Event)) {
+func (u *Updater) service(ctx context.Context, svc *engine.Service, chk *Check, emit func(Event)) {
 	name := svc.Name()
 	fail := func(err error) { emit(Event{Kind: Failed, Target: name, Swarm: true, Err: err}) }
 	pol, err := u.policy(svc.Labels())
@@ -555,8 +602,11 @@ func (u *Updater) service(ctx context.Context, svc *engine.Service, emit func(Ev
 		return
 	}
 	if !pol.Enabled {
+		chk.Skipped = "turned off with " + rollout.LabelEnable + "=false"
 		return
 	}
+	chk.Track = string(pol.Track)
+	chk.Image = svc.Image()
 	ref, err := registry.ParseRef(svc.Image())
 	if err != nil {
 		fail(err)
@@ -564,6 +614,8 @@ func (u *Updater) service(ctx context.Context, svc *engine.Service, emit func(Ev
 	}
 	running := ref.Digest
 	ref.Digest = ""
+	chk.Image = ref.String()
+	chk.Digest = running
 	next, beyond, err := u.plan(ctx, ref, running, pol)
 	if err != nil {
 		fail(err)
@@ -595,6 +647,7 @@ func (u *Updater) service(ctx context.Context, svc *engine.Service, emit func(Ev
 	case err != nil:
 		fail(err)
 	default:
+		chk.Image, chk.Digest = next.WithDigest("").String(), next.Digest
 		emit(Event{Kind: Updated, Target: name, Swarm: true, From: from, To: to})
 	}
 }
@@ -658,13 +711,20 @@ func firstOr(s []string, def string) string {
 	return def
 }
 
-// skip reports containers that are never updated directly: swarm tasks
+// skip says why a container is never updated directly, or "": swarm tasks
 // (updated through their service), neptide itself (it cannot replace itself
 // mid-run) and one-off `docker compose run` containers, which carry their
 // service's labels but are short-lived commands, not the service.
-func skip(labels map[string]string) bool {
-	return labels["com.docker.swarm.service.id"] != "" || labels[rollout.LabelSelf] == "true" ||
-		labels["com.docker.compose.oneoff"] == "True"
+func skip(labels map[string]string) string {
+	switch {
+	case labels["com.docker.swarm.service.id"] != "":
+		return "a swarm task: its service is updated instead"
+	case labels[rollout.LabelSelf] == "true":
+		return "neptide does not update itself"
+	case labels["com.docker.compose.oneoff"] == "True":
+		return "a one-off docker compose run container"
+	}
+	return ""
 }
 
 // autoRemove reports a container created with --rm.

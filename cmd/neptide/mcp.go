@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Serraniel/neptide/internal/mcpserver"
+	"github.com/Serraniel/neptide/internal/status"
 	"github.com/Serraniel/neptide/internal/updater"
 )
 
@@ -52,8 +53,10 @@ func startMCP(addr, token string, s *mcpserver.Server, log *slog.Logger) (func()
 }
 
 // onRequest does a run an agent asked for. It returns when a window of an
-// update it had to defer opens (zero if none was).
-func onRequest(ctx context.Context, u *updater.Updater, s *mcpserver.Server, id string, log *slog.Logger) time.Time {
+// update it had to defer opens (zero if none was). Updates go into st; a check
+// changes nothing that isn't there.
+func onRequest(ctx context.Context, u *updater.Updater, s *mcpserver.Server, st *status.Store, id string, log *slog.Logger) time.Time {
+	start := time.Now()
 	r := s.Begin(id)
 	log.Info("run on request", "kind", r.Kind, "target", r.Target)
 	opts := u.Opts
@@ -66,6 +69,9 @@ func onRequest(ctx context.Context, u *updater.Updater, s *mcpserver.Server, id 
 	}
 	events, err := one.Run(ctx)
 	s.End(id, events, err)
+	if r.Kind == mcpserver.Update {
+		st.Partial(start, one.Checks(), events)
+	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("run on request failed", "err", err)
 	}

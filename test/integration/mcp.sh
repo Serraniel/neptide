@@ -18,7 +18,11 @@ version() { docker exec $APP cat /version; }
 build v1 "test -f /version"
 docker run -d --init --name $APP --label neptide.enable=true $IMG >/dev/null
 export NEPTIDE_MCP_TOKEN=integration-test-token-0123456789abcdef
-NEPTIDE_SERVICES=false NEPTIDE_STABLE=2s NEPTIDE_HEALTH_TIMEOUT=20s "$BIN" --mcp-listen 127.0.0.1:$PORT 2> "$S/log" & PID=$!
+NEPTIDE_STATUS_FILE=$S/status.json NEPTIDE_SERVICES=false NEPTIDE_STABLE=2s NEPTIDE_HEALTH_TIMEOUT=20s "$BIN" --mcp-listen 127.0.0.1:$PORT 2> "$S/log" & PID=$!
+expect() { # the target's state, from neptide status: $1 = jq filter, $2 = value
+  local got; got=$("$BIN" status --status-file "$S/status.json" --json | jq -r --arg n "$APP" ".targets[] | select(.name == \$n) | $1")
+  [ "$got" = "$2" ] || fail "neptide status $1: got '$got', want '$2'"
+}
 call() { # TOOL ARGS
   curl -sS --max-time 100 http://127.0.0.1:$PORT/mcp -H "Authorization: Bearer $NEPTIDE_MCP_TOKEN" -H 'Content-Type: application/json' \
     -H 'Accept: application/json, text/event-stream' \
@@ -31,11 +35,15 @@ echo "== new image -> a check reports it and changes nothing"; build v2 "test -f
 out=$(call check_updates "{\"target\":\"$APP\"}"); echo "$out"
 jq -e '.state == "done" and .events[0].kind == "available"' <<< "$out" >/dev/null || fail "check_updates"
 [ "$(version)" = v1 ] || fail "a check updated"
+expect .result current
 echo "== run_updates -> updated"
 out=$(call run_updates "{\"target\":\"$APP\"}"); echo "$out"
 jq -e '.events[0].kind == "updated"' <<< "$out" >/dev/null && [ "$(version)" = v2 ] || fail "run_updates"
+expect .result updated
 echo "== broken image -> rolled back"; build v3 "false"
 out=$(call run_updates "{\"target\":\"$APP\"}"); echo "$out"
 jq -e '.events[0].kind == "rolled_back"' <<< "$out" >/dev/null && [ "$(version)" = v2 ] || fail "rollback"
+expect .result rolled_back
+expect .lastUpdate.result rolled_back
 call status '{}' | jq -e '(.runs | length) == 4 and .nextCycle != null' >/dev/null || fail "status: $(call status '{}')"
 cleanup; echo PASS
